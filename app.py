@@ -13,7 +13,7 @@ except Exception:
     SKLEARN_OK = False
 
 st.set_page_config(page_title="RMK AI V3.0", page_icon="🎯", layout="wide")
-st.title("🎯 RMK AI V3.0 — Kerala Lottery Research Lab")
+st.title("🎯 RMK AI V3.1 — Kerala Lottery Research Lab")
 st.caption("Historical analysis • Experimental ML • Walk-forward validation")
 
 st.warning(
@@ -180,6 +180,98 @@ def walk_forward_ml(nums, lag=5, tests=20, top_k=20):
     return int(result["Hit"].sum()), len(result), result
 
 
+
+def advanced_number_analysis(frame):
+    """Descriptive statistics only; no claim of predicting a random draw."""
+    x = frame.sort_values(["draw_date", "draw_number", "prize_tier"]).copy()
+    nums = x["number"].astype(str).tolist()
+
+    # Exact-number frequency and distance from most recent appearance.
+    last_seen = {}
+    for idx, value in enumerate(nums):
+        last_seen[value] = idx
+    freq = Counter(nums)
+    exact_rows = []
+    total = len(nums)
+    for value, count in freq.most_common():
+        exact_rows.append({
+            "Number": value,
+            "Frequency": count,
+            "Last seen row": last_seen[value] + 1,
+            "Rows since last seen": total - 1 - last_seen[value],
+        })
+    exact = pd.DataFrame(exact_rows)
+
+    # Frequency by digit position.
+    pos_rows = []
+    for pos, label in enumerate(["1st", "2nd", "3rd", "4th"]):
+        c = Counter(n[pos] for n in nums)
+        for digit in DIGITS:
+            pos_rows.append({"Position": label, "Digit": digit, "Count": c[digit]})
+    positions = pd.DataFrame(pos_rows)
+
+    # Number-shape / structural pattern groups.
+    shape_rows = []
+    for n in nums:
+        digits = list(n)
+        unique_count = len(set(digits))
+        if unique_count == 1:
+            shape = "All same (AAAA)"
+        elif unique_count == 2 and any(digits.count(d) == 3 for d in set(digits)):
+            shape = "Triple + single (AAAB)"
+        elif unique_count == 2:
+            shape = "Two pairs (AABB / ABAB)"
+        elif unique_count == 3:
+            shape = "One pair (AABC)"
+        else:
+            shape = "All different (ABCD)"
+        total_sum = sum(int(d) for d in digits)
+        odd_count = sum(int(d) % 2 for d in digits)
+        shape_rows.append({
+            "Number": n,
+            "Digit sum": total_sum,
+            "Odd digits": odd_count,
+            "Even digits": 4 - odd_count,
+            "Unique digits": unique_count,
+            "Shape": shape,
+            "Ascending": digits == sorted(digits),
+            "Descending": digits == sorted(digits, reverse=True),
+        })
+    shapes = pd.DataFrame(shape_rows)
+    shape_summary = shapes["Shape"].value_counts().rename_axis("Pattern").reset_index(name="Count")
+    sum_summary = shapes["Digit sum"].value_counts().sort_index().rename_axis("Digit sum").reset_index(name="Count")
+    parity_summary = shapes.groupby(["Odd digits", "Even digits"]).size().reset_index(name="Count")
+
+    # Repeated two-digit pairs at each position.
+    pair_rows = []
+    for start, label in [(0, "1st-2nd"), (1, "2nd-3rd"), (2, "3rd-4th")]:
+        c = Counter(n[start:start+2] for n in nums)
+        for pair, count in c.most_common(20):
+            pair_rows.append({"Position pair": label, "Pair": pair, "Count": count})
+    pairs = pd.DataFrame(pair_rows)
+
+    # Compare consecutive lottery draws using only draw-level unique number sets.
+    draw_frame = x[["draw_date", "lottery_name", "draw_number", "number"]].drop_duplicates()
+    draw_frame = draw_frame.sort_values(["lottery_name", "draw_date", "draw_number"])
+    overlap_rows = []
+    for lottery_name, group in draw_frame.groupby("lottery_name"):
+        previous = None
+        previous_draw = None
+        for (draw_date, draw_no), part in group.groupby(["draw_date", "draw_number"], sort=True):
+            current = set(part["number"])
+            if previous is not None:
+                overlap_rows.append({
+                    "Lottery": lottery_name,
+                    "Previous draw": previous_draw,
+                    "Current draw": draw_no,
+                    "Repeated exact numbers": len(previous & current),
+                })
+            previous, previous_draw = current, draw_no
+    overlap = pd.DataFrame(overlap_rows)
+
+    return exact, positions, shapes, shape_summary, sum_summary, parity_summary, pairs, overlap
+
+
 # Data source
 st.sidebar.header("தரவு")
 uploaded = st.sidebar.file_uploader("முடிவுகள் CSV பதிவேற்று", type=["csv"])
@@ -229,7 +321,7 @@ m2.metric("தனித்த எண்கள்", f"{view.number.nunique():,}")
 m3.metric("லாட்டரிகள்", f"{view.lottery_name.nunique():,}")
 m4.metric("டிராக்கள்", f"{view[['lottery_name','draw_number']].drop_duplicates().shape[0]:,}")
 
-tabs = st.tabs(["Overview", "Frequency & Patterns", "Historical Ranking", "Experimental ML", "Backtesting", "Data Quality"])
+tabs = st.tabs(["Overview", "Frequency & Patterns", "Advanced Pattern Analysis", "Historical Ranking", "Experimental ML", "Backtesting", "Data Quality"])
 
 with tabs[0]:
     st.subheader("தரவு முன்னோட்டம்")
@@ -256,6 +348,63 @@ with tabs[1]:
     st.dataframe(relationships(nums), use_container_width=True, hide_index=True)
 
 with tabs[2]:
+    st.subheader("மேம்பட்ட Frequency & Pattern ஆய்வு")
+    st.caption("இவை கடந்த பதிவுகளின் விளக்கப் புள்ளிவிவரங்கள் மட்டுமே. அடுத்த டிராவின் முடிவை கணிக்காது.")
+    exact, positions, shapes, shape_summary, sum_summary, parity_summary, pairs, overlap = advanced_number_analysis(view)
+
+    a1, a2, a3 = st.columns(3)
+    a1.metric("அதிகபட்சம் வந்த எண்", exact.iloc[0]["Number"] if not exact.empty else "—")
+    a2.metric("அதிகபட்ச Frequency", int(exact.iloc[0]["Frequency"]) if not exact.empty else 0)
+    a3.metric("மீண்டும் வந்த எண்கள்", int((exact["Frequency"] > 1).sum()) if not exact.empty else 0)
+
+    st.markdown("#### 1. ஒவ்வொரு இடத்திலும் 0–9 இலக்க Frequency")
+    pos_pivot = positions.pivot(index="Digit", columns="Position", values="Count").reindex(list(DIGITS))
+    st.dataframe(pos_pivot, use_container_width=True)
+    st.bar_chart(pos_pivot)
+
+    st.markdown("#### 2. முழு 4 இலக்க எண் Frequency + கடைசியாக வந்த இடைவெளி")
+    st.dataframe(exact.head(100), use_container_width=True, hide_index=True)
+    st.download_button(
+        "முழு எண் Frequency CSV பதிவிறக்கு",
+        exact.to_csv(index=False).encode("utf-8-sig"),
+        "rmk_ai_exact_number_frequency.csv",
+        "text/csv",
+    )
+
+    st.markdown("#### 3. எண் அமைப்பு (Pattern Shape)")
+    st.dataframe(shape_summary, use_container_width=True, hide_index=True)
+    st.bar_chart(shape_summary.set_index("Pattern"))
+    st.markdown("#### 4. இலக்கங்களின் கூட்டுத்தொகை (Digit Sum)")
+    st.dataframe(sum_summary, use_container_width=True, hide_index=True)
+    st.bar_chart(sum_summary.set_index("Digit sum"))
+    st.markdown("#### 5. Odd / Even அமைப்பு")
+    st.dataframe(parity_summary, use_container_width=True, hide_index=True)
+
+    st.markdown("#### 6. இடவாரியான இரண்டு இலக்க ஜோடிகள்")
+    st.dataframe(pairs, use_container_width=True, hide_index=True)
+
+    st.markdown("#### 7. ஒரே லாட்டரியின் அடுத்தடுத்த டிராக்களில் மீண்டும் வந்த எண்கள்")
+    if overlap.empty:
+        st.info("ஒப்பிடுவதற்கு போதுமான டிராக்கள் இல்லை.")
+    else:
+        st.dataframe(overlap, use_container_width=True, hide_index=True)
+        st.download_button(
+            "Draw overlap CSV பதிவிறக்கு",
+            overlap.to_csv(index=False).encode("utf-8-sig"),
+            "rmk_ai_draw_overlap.csv",
+            "text/csv",
+        )
+
+    st.markdown("#### 8. ஒவ்வொரு எண்ணின் அமைப்பு விவரம்")
+    st.dataframe(shapes.head(200), use_container_width=True, hide_index=True)
+    st.download_button(
+        "Pattern detail CSV பதிவிறக்கு",
+        shapes.to_csv(index=False).encode("utf-8-sig"),
+        "rmk_ai_pattern_details.csv",
+        "text/csv",
+    )
+
+with tabs[3]:
     st.subheader("வரலாற்று Candidate Ranking")
     weight = st.slider("சமீபத்திய பதிவுகளின் எடை", 0.0, 1.0, 0.35, 0.05)
     count = st.slider("காட்ட வேண்டிய எண்கள்", 10, 100, 30, 5)
@@ -266,7 +415,7 @@ with tabs[2]:
         "rmk_ai_historical_ranking.csv", "text/csv")
     st.caption("இந்த மதிப்பெண் ஒரு விளக்க heuristic மட்டுமே; வெற்றி probability அல்ல.")
 
-with tabs[3]:
+with tabs[4]:
     st.subheader("Experimental Machine Learning")
     if not SKLEARN_OK:
         st.error("scikit-learn இல்லை. requirements.txt மூலம் dependencies நிறுவவும்.")
@@ -297,7 +446,7 @@ with tabs[3]:
                 except Exception as e:
                     st.error(str(e))
 
-with tabs[4]:
+with tabs[5]:
     st.subheader("Chronological Walk-forward Backtest")
     st.write("ஒவ்வொரு சோதனையிலும் அந்த நேரத்துக்கு முந்தைய பதிவுகள் மட்டுமே பயன்படுத்தப்படும்.")
     lag_bt = st.slider("ML lag", 2, 10, 5, key="bt_lag")
@@ -324,7 +473,7 @@ with tabs[4]:
                     st.error(str(e))
     st.caption("சிறிய மாதிரி அளவில் கிடைக்கும் hit rate நிலையான செயல்திறனை நிரூபிக்காது. Random baseline ஒப்பீடு எளிமைப்படுத்தப்பட்டது.")
 
-with tabs[5]:
+with tabs[6]:
     st.subheader("தரவு தரச் சரிபார்ப்பு")
     st.write(f"தேதி வரம்பு: {data.draw_date.min():%d-%m-%Y} முதல் {data.draw_date.max():%d-%m-%Y} வரை")
     st.write("லாட்டரி வாரியான பதிவுகள்")
@@ -335,4 +484,4 @@ with tabs[5]:
     ).reset_index(), use_container_width=True, hide_index=True)
 
 st.sidebar.markdown("---")
-st.sidebar.caption("RMK AI V3.0 | Experimental research prototype")
+st.sidebar.caption("RMK AI V3.1 | Frequency & Pattern Research Lab")
